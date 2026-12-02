@@ -23,7 +23,7 @@ def _setup(monkeypatch, rule, px, send_ok=True):
                         lambda rid, p, touch_checked=True: calls["price"].append(touch_checked))
     monkeypatch.setattr(price, "mark_alerted", lambda rid: calls["mark"].append(rid))
     monkeypatch.setattr(price, "clear_alerted", lambda rid: calls["clear"].append(rid))
-    monkeypatch.setattr(price, "resolve_webhook", lambda k: "hook")
+    monkeypatch.setattr(price, "resolve_alert_webhook", lambda category, module: "hook")
     monkeypatch.setattr(price, "send_feishu_msg",
                         lambda h, m: calls["send"].append(m) or send_ok)
     monkeypatch.setattr(price, "ashare_market_open_day", lambda now=None: True)

@@ -34,6 +34,7 @@ from app.infrastructure.market_data.trade_calendar import a_share_trading_day
 from app.infrastructure.db.client import get_db_client
 from app.infrastructure.notifications.sender import send_feishu_msg
 from app.infrastructure.db.module_webhooks import resolve_webhook
+from app.infrastructure.db.alert_channels import resolve_alert_webhook
 from app.core.contracts import MonitorSpec
 from app.core.settings import FEISHU_WEBHOOK, LIBSQL_TOKEN, LIBSQL_URL
 from app.domain.monitoring.registry import MonitorRegistry
@@ -85,7 +86,7 @@ def _run_meteora_scan():
             if result and all(item.get("state") == "done" for item in result.values()):
                 alerter = MeteoraFeishuAlerter(
                     scanner.db,
-                    resolve_webhook("meteora_scan"),
+                    resolve_alert_webhook("crypto", "meteora_scan"),
                     meteora_config.FEISHU_WEBHOOK_SECRET,
                 )
                 alert_stats = evaluate_saved_scan(scanner.db, alerter)

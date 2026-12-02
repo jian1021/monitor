@@ -20,6 +20,7 @@ NAVIGATION_LABELS = {
     "lp_range": "LP 区间宽度",
     "exit_strategy": "退出策略",
     "monitor_settings": "监控模块设置",
+    "alert_settings": "报警设置",
     "logout": "退出登录",
 }
 

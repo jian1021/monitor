@@ -2,8 +2,8 @@
 到达设定目标价时通过飞书 Webhook 告警。
 
 数据库: Turso (libSQL) 中的 price_alert 表
-数据源: Dexscreener API，按 token 地址 + 公链查询实时价格
-告警  : 飞书 Webhook (send_feishu_msg)
+数据源: Dexscreener API（链上代币）/ 腾讯行情（A股・ETF・可转债・美股）
+告警  : 飞书 Webhook (send_feishu_msg)，按资产类别路由到不同群
 
 用法:
   python -m scripts.monitor_price            # 单轮检查后退出 (适合定时任务或手动执行)
@@ -17,9 +17,10 @@ import traceback
 from datetime import datetime, time as dtime, timedelta, timezone
 
 from app.infrastructure.db.client import get_db_client
+from app.core.alert_channels import channel_for_asset
 from app.core.settings import FEISHU_WEBHOOK
 from app.infrastructure.notifications.sender import send_feishu_msg
-from app.infrastructure.db.module_webhooks import resolve_webhook
+from app.infrastructure.db.alert_channels import resolve_alert_webhook
 from app.infrastructure.market_data.dexscreener import fetch_token_info
 
 # Windows 控制台默认 cp1252 无法打印 emoji，强制 UTF-8 输出
@@ -52,7 +53,7 @@ CREATE TABLE IF NOT EXISTS price_alert (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     address       TEXT NOT NULL,                 -- token: 合约地址 / ashare: 6 位代码
     chain         TEXT NOT NULL DEFAULT 'sol',   -- ashare 规则不使用
-    asset_type    TEXT NOT NULL DEFAULT 'token', -- token=链上代币 / ashare=A股・场内ETF / cbond=可转债
+    asset_type    TEXT NOT NULL DEFAULT 'token', -- token=链上代币 / ashare=A股・场内ETF / cbond=可转债 / usstock=美股
     symbol        TEXT,
     target_price  REAL NOT NULL,
     direction     TEXT NOT NULL DEFAULT 'gte',   -- gte: 价格>=目标; lte: 价格<=目标
@@ -74,10 +75,15 @@ _MIGRATIONS = (
 )
 CREATE_INDEX_SQL = "CREATE INDEX IF NOT EXISTS idx_price_alert_enabled ON price_alert(enabled);"
 
-# 走交易所行情（腾讯）的资产类型：A股/ETF 与可转债
-EXCHANGE_ASSET_TYPES = ("ashare", "cbond")
+# 走交易所行情（腾讯）的资产类型：A股/ETF、可转债、美股
+EXCHANGE_ASSET_TYPES = ("ashare", "cbond", "usstock")
+# 只有 A 股 / 可转债适用 A 股交易日历与休市跳过。美股走腾讯美股行情，休市日
+# 返回最近收盘价，由 alerted 闩锁保证旧价不会重复推送，不额外做门控
+# （否则会漏掉美东周五收盘、对应北京时间周六凌晨的那一次达标）。
+A_SHARE_ASSET_TYPES = ("ashare", "cbond")
 
-# A 股 / 场内 ETF 新规则的默认检查频率：每天开盘 09:30（北京时间）检查一次
+# A 股 / 场内 ETF / 美股新规则的默认检查频率：每天 09:30（北京时间）检查一次
+# （美股此时已收盘，取到的是前一交易日收盘价）
 ASHARE_DEFAULT_DAILY_CHECK = "09:30"
 BEIJING_TZ = timezone(timedelta(hours=8))
 
@@ -111,10 +117,15 @@ def ensure_table():
 def fetch_price(chain: str, address: str, asset_type: str = "token"):
     """拉取当前价格, 返回 (price, symbol) 或 (None, None).
 
-    asset_type='ashare' / 'cbond' 走腾讯实时行情（A 股 / 场内 ETF / 可转债）；
+    asset_type='ashare' / 'cbond' 走腾讯 A 股行情（A 股 / 场内 ETF / 可转债）；
+    'usstock' 走腾讯美股行情（如 AAPL / QQQ / BRK.B）；
     其余走 Dexscreener（链上代币，无需 API Key）。
     """
-    if asset_type in EXCHANGE_ASSET_TYPES:
+    if asset_type == "usstock":
+        from app.infrastructure.market_data.us_share import fetch_realtime_price
+
+        return fetch_realtime_price(address)
+    if asset_type in A_SHARE_ASSET_TYPES:
         from app.infrastructure.market_data.a_share import fetch_realtime_price
 
         return fetch_realtime_price(address)
@@ -484,12 +495,13 @@ def run_once():
         if not due_for_daily_check(rule):
             continue
 
-        if asset_type in EXCHANGE_ASSET_TYPES and not ashare_market_open_day():
-            # 休市日行情是上一交易日收盘价，无新信息；不检查也不推进 last_checked_at
+        if asset_type in A_SHARE_ASSET_TYPES and not ashare_market_open_day():
+            # A 股休市日行情是上一交易日收盘价，无新信息；不检查也不推进 last_checked_at。
+            # 美股不适用 A 股交易日历，也不在此跳过（见 EXCHANGE_ASSET_TYPES 上方说明）。
             continue
 
         if asset_type in EXCHANGE_ASSET_TYPES:
-            # A 股 / 场内 ETF / 可转债：按代码走腾讯行情，没有合约地址可校验
+            # A 股 / 场内 ETF / 可转债 / 美股：按代码走腾讯行情，没有合约地址可校验
             price, symbol = fetch_price("", addr, asset_type=asset_type)
             source_label = addr
         else:
@@ -523,7 +535,8 @@ def run_once():
                 continue
             direction_cn = "上涨达到" if rule["direction"] == "gte" else "下跌达到"
             if asset_type in EXCHANGE_ASSET_TYPES:
-                kind_cn = "可转债" if asset_type == "cbond" else "A股/场内ETF"
+                kind_cn = {"cbond": "可转债", "usstock": "美股"}.get(
+                    asset_type, "A股/场内ETF")
                 msg = (
                     f"🚨 【价格报警】{sym} ({addr})\n"
                     f"当前价格: {price}\n"
@@ -538,7 +551,10 @@ def run_once():
                     f"地址: {addr}\n"
                     f"监控地址: https://gmgn.ai/{chain.lower()}/token/{addr}"
                 )
-            if not send_feishu_msg(resolve_webhook("price"), msg):
+            # 按资产类别分群：代币 → 加密货币，A股/ETF → ETF，可转债 → 可转债，
+            # 美股 → 美股。类别通道未配置时回落到 price 模块原有的专属 / 全局 Webhook。
+            webhook = resolve_alert_webhook(channel_for_asset(asset_type), "price")
+            if not send_feishu_msg(webhook, msg):
                 # 发送失败不标记已告警，否则这条规则以后不会再推（要等价格离开目标价才重置）
                 print(f"❌ [{sym}] 飞书推送失败，保留未告警状态，下轮重试")
                 continue

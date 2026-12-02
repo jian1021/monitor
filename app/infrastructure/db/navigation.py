@@ -12,7 +12,7 @@ NAVIGATION_GROUPS = {
         "price_monitor", "pool_simulator", "token_distribution",
         "lp_position_alert", "lp_apr", "lp_range", "exit_strategy",
     ],
-    "系统管理": ["monitor_settings", "logout"],
+    "系统管理": ["monitor_settings", "alert_settings", "logout"],
 }
 
 _KEY = "sidebar_navigation_order_v1"

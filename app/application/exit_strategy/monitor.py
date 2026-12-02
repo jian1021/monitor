@@ -13,7 +13,7 @@ from app.infrastructure.db.exit_strategy import (
 )
 from app.infrastructure.market_data import rh_fee_sources
 from app.infrastructure.notifications.sender import send_feishu_msg
-from app.infrastructure.db.module_webhooks import resolve_webhook
+from app.infrastructure.db.alert_channels import resolve_alert_webhook
 
 
 def _sol_candles(address: str, timeframe: str) -> list[dict]:
@@ -190,7 +190,8 @@ def run_monitor() -> list[dict]:
                 f"\n触发: {'、'.join(item['reasons'])}"
                 f"\n地址: {pool.get('address')}"
             )
-        sent = send_feishu_msg(resolve_webhook("exit_strategy"), "\n".join(lines))
+        sent = send_feishu_msg(resolve_alert_webhook("crypto", "exit_strategy"),
+                               "\n".join(lines))
         if sent:
             for item in alerts:
                 save_exit_alert_state(item["pool"]["address"], item["state"])

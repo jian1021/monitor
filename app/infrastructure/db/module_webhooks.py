@@ -85,3 +85,53 @@ def set_module_webhook(module_name: str, webhook: str | None) -> bool:
         return False
     finally:
         client.close()
+
+
+# ================= 报警通道覆盖值（按资产类别） =================
+# 与上面的「模块专属」用同一张表，但语义不同：模块专属只要没配就回落全局，
+# 而通道必须能区分「未配置（走内置默认，如可转债专用群）」与「显式清空
+# （强制使用全局）」。因此这里保留空值行，不做回落、不删除行。
+
+def get_webhook_override(module_name: str) -> str | None:
+    """读取原始覆盖值：无记录/读取失败 → None；有一行空值 → ""；否则 → URL。"""
+    if not ensure_table():
+        return None
+    client = get_db_client()
+    if not client:
+        return None
+    try:
+        rs = client.execute(
+            f"SELECT webhook FROM {TABLE} WHERE module_name = ?", [module_name]
+        )
+        if not rs.rows:
+            return None
+        return str(rs.rows[0][0] or "").strip()
+    except Exception as e:
+        print(f"⚠️ 读取通道 Webhook 失败（{module_name}），按未配置处理: {e}")
+        return None
+    finally:
+        client.close()
+
+
+def set_webhook_override(module_name: str, webhook: str | None) -> bool:
+    """写入覆盖值，空串也保留一行（表示显式使用全局，而不是回到内置默认）。"""
+    if not ensure_table():
+        return False
+    client = get_db_client()
+    if not client:
+        return False
+    value = (webhook or "").strip()
+    try:
+        client.execute(
+            f"INSERT INTO {TABLE} (module_name, webhook, updated_at)"
+            " VALUES (?, ?, datetime('now'))"
+            " ON CONFLICT(module_name) DO UPDATE SET"
+            " webhook = ?, updated_at = datetime('now')",
+            [module_name, value, value],
+        )
+        return True
+    except Exception as e:
+        print(f"❌ 保存通道 Webhook 失败: {e}")
+        return False
+    finally:
+        client.close()

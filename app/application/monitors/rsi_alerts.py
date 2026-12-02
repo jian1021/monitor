@@ -10,7 +10,6 @@ import time
 from app.application.monitors import rsi as monitor_rsi
 from app.core.settings import FEISHU_WEBHOOK
 from app.infrastructure.db.assets import update_asset_alert_state
-from app.infrastructure.db.module_webhooks import get_module_webhook
 from app.infrastructure.notifications.sender import send_feishu_msg
 
 # 逐只取数之间的随机间隔（秒），避免对数据源形成尖峰
@@ -68,15 +67,6 @@ def should_push_rebound(item, rsi, price, settings) -> bool:
                              rsi=float(rsi), price=float(price), alert=True)
     return True
 
-
-
-def webhook_for(module_key: str) -> str:
-    """模块专属飞书 Webhook；未配置时回落到全局 FEISHU_WEBHOOK。"""
-    try:
-        return get_module_webhook(module_key, FEISHU_WEBHOOK)
-    except Exception as e:
-        print(f"⚠️ 读取模块 Webhook 失败（{module_key}），使用全局: {e}")
-        return FEISHU_WEBHOOK
 
 
 class AlertBatch:

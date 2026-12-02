@@ -73,7 +73,10 @@ def render_monitor_controls(module_key: str, label: str, *,
                     else:
                         st.error("清除失败，请检查数据库连接。")
             st.caption(
-                f"当前生效：{current_hook or FEISHU_WEBHOOK or '未配置（仅打印日志）'}"
+                f"模块级当前值：{current_hook or FEISHU_WEBHOOK or '未配置（仅打印日志）'}"
+            )
+            st.caption(
+                "「报警设置」页的资产类别通道优先级更高；这里只作为未配置类别通道时的回落。"
             )
 
         st.caption(f"{label}：仅控制常驻进程 `python main.py`，不影响页面上的手动操作。")

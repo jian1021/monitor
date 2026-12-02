@@ -79,6 +79,7 @@ lp_apr = st.Page("pages/lp_apr.py", title="LP 区间 APR", icon=":material/funct
 lp_range = st.Page("pages/lp_range.py", title="LP 区间宽度", icon=":material/straighten:")
 exit_strategy = st.Page("pages/exit_strategy.py", title="退出策略", icon=":material/notification_important:")
 monitor_settings = st.Page("pages/monitor_settings.py", title="监控模块设置", icon=":material/tune:")
+alert_settings = st.Page("pages/st_alert_settings.py", title="报警设置", icon=":material/notifications:")
 
 
 onchain_hub_page = st.Page("pages/onchain_hub.py", title="全链扫描与链上代币", icon=":material/link:")
@@ -102,6 +103,7 @@ if st.session_state.logged_in:
         "onchain_token": onchain_token,
         "meme_rsi_batch": meme_rsi_batch,
         "monitor_settings": monitor_settings,
+        "alert_settings": alert_settings,
         "logout": logout_page,
     }
     saved_order = get_navigation_order()

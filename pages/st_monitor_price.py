@@ -1,7 +1,7 @@
 """价格监控 (st_monitor_price)
 
 一个输入框完成「查询 → 添加」，一张可编辑表格完成「启停 / 改目标价 / 改频率 / 删除」。
-支持：链上代币（Dexscreener）、A股 / 场内 ETF、可转债（腾讯行情）。
+支持：链上代币（Dexscreener）、A股 / 场内 ETF、可转债、美股（腾讯行情）。
 
 分层：建表 / 规则 CRUD / 价格回写全部走 app/application/monitors/price.py，
 本页只负责渲染与交互，不拼 SQL。
@@ -39,13 +39,19 @@ _reload_price_module_if_changed()
 RULE_COLUMNS = price_service.RULE_COLUMNS  # 必须在 reload 之后再取，否则拿到旧列定义
 from app.infrastructure.market_data.dexscreener import fetch_token_info
 from app.infrastructure.market_data.a_share import fetch_realtime_price, is_convertible_bond
+from app.infrastructure.market_data import us_share
 from app.interfaces.asset_config import CHAIN_LABELS, TOKEN_CHAINS
-from app.interfaces.reload_guard import fresh_timefmt
+from app.interfaces.reload_guard import fresh_timefmt, reload_if_changed
 
+# Cloud 推送部署后页面是新版、sys.modules 里可能仍是旧 us_share：取值前先按 mtime 重载
+reload_if_changed(us_share)
 to_local_display = fresh_timefmt()
 
 CHAIN_OPTIONS = TOKEN_CHAINS  # 唯一来源：app/interfaces/asset_config.py
-TYPE_LABELS = {"token": "🪙 代币", "ashare": "📈 A股/ETF", "cbond": "💴 可转债"}
+TYPE_LABELS = {
+    "token": "🪙 代币", "ashare": "📈 A股/ETF", "cbond": "💴 可转债",
+    "usstock": "🇺🇸 美股",
+}
 DIR_LABELS = {"gte": "≥", "lte": "≤"}
 
 
@@ -53,10 +59,18 @@ DIR_LABELS = {"gte": "≥", "lte": "≤"}
 # 工具
 # ============================================================
 def detect_type(text: str) -> str:
-    """6 位数字 → 可转债 / A股ETF；其余视为链上代币地址。"""
+    """6 位数字 → 可转债 / A股ETF；短字母代码 → 美股；长串 → 链上代币地址。
+
+    刻意只用内置字符串操作：test_price_page_simplify 会把本函数抠出来 exec，
+    命名空间里只注入 is_convertible_bond，不能依赖 re 或其他模块级名字。
+    """
     t = (text or "").strip()
     if len(t) == 6 and t.isdigit():
         return "cbond" if is_convertible_bond(t) else "ashare"
+    # 美股 ticker：ASCII 字母开头，仅含字母/数字/./-，长度 1~10（合约地址远长于此）
+    if (1 <= len(t) <= 10 and t.isascii() and t[0].isalpha()
+            and all(c.isalnum() or c in ".-" for c in t) and not t.endswith(".")):
+        return "usstock"
     return "token"
 
 
@@ -77,6 +91,15 @@ def lookup(text: str, chain: str) -> dict | None:
             px = None
         name = str(info.get("symbol") or info.get("name") or "").strip()
         return {"type": kind, "code": code, "chain": chain, "name": name, "price": px}
+    if kind == "usstock":
+        px, name = us_share.fetch_realtime_price(code)
+        if not name:
+            return None
+        try:
+            code = us_share.to_market_code(code)[2:]   # 存规范化 ticker：AAPL / BRK.B
+        except ValueError:
+            return None
+        return {"type": kind, "code": code, "chain": "", "name": name, "price": px}
     px, name = fetch_realtime_price(code)
     if not name:
         return None
@@ -121,7 +144,7 @@ except Exception as e:
 
 head_l, head_r = st.columns([4, 1])
 head_l.title("📈 价格监控")
-head_l.caption("输入代码或合约地址查询，设定目标价后加入监控；到价通过飞书推送。")
+head_l.caption("输入代码或合约地址查询，设定目标价后加入监控；到价按资产类别通过飞书推送。美股为美东收盘价，默认每天 09:30（北京时间）检查一次。")
 if not FEISHU_WEBHOOK:
     head_r.warning("未配置飞书 Webhook，告警仅打印日志", icon="🔕")
 
@@ -131,7 +154,7 @@ with st.container(border=True):
         c_in, c_chain, c_btn = st.columns([5, 2, 1], vertical_alignment="bottom")
         q_text = c_in.text_input(
             "代码 / 合约地址",
-            placeholder="A股/ETF 如 159967 · 可转债 如 113052 · 链上代币粘贴合约地址",
+            placeholder="A股/ETF 如 159967 · 可转债 如 113052 · 美股 如 AAPL · 代币粘贴合约地址",
         )
         q_chain = c_chain.selectbox("公链（仅代币）", CHAIN_OPTIONS,
                                     format_func=lambda x: CHAIN_LABELS[x])
@@ -150,7 +173,8 @@ with st.container(border=True):
 
     found = st.session_state.get("found")
     if found:
-        unit = "USD" if found["type"] == "token" else ("元/张" if found["type"] == "cbond" else "元")
+        unit = ("USD" if found["type"] in ("token", "usstock")
+                else ("元/张" if found["type"] == "cbond" else "元"))
         where = CHAIN_LABELS.get(found["chain"], "") if found["type"] == "token" else found["code"]
         px_text = "停牌 / 无报价" if found["price"] is None else f"{found['price']:.10g} {unit}"
         st.markdown(f"**{found['name'] or '未知'}** · {TYPE_LABELS[found['type']]} · {where}"

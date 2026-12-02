@@ -22,6 +22,8 @@ def test_detect_type():
     assert d("113052") == "cbond"
     assert d("127045") == "cbond"
     assert d("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v") == "token"
+    assert d("AAPL") == "usstock"
+    assert d("BRK.B") == "usstock"
 
 
 def test_update_rule_target_rejects_invalid():

@@ -41,7 +41,7 @@ def test_cbond_alert_and_closed_day(monkeypatch):
     monkeypatch.setattr(price, "fetch_price", lambda *a, **k: (128.5, "兴业转债"))
     monkeypatch.setattr(price, "update_rule_price", lambda *a, **k: None)
     monkeypatch.setattr(price, "mark_alerted", lambda rid: None)
-    monkeypatch.setattr(price, "resolve_webhook", lambda k: "hook")
+    monkeypatch.setattr(price, "resolve_alert_webhook", lambda category, module: "hook")
     monkeypatch.setattr(price, "send_feishu_msg", lambda h, m: sent.append(m) or True)
     monkeypatch.setattr(price, "ashare_market_open_day", lambda now=None: True)
     price.run_once()

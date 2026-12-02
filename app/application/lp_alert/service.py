@@ -3,7 +3,7 @@
 import traceback
 
 from app.infrastructure.notifications.sender import send_feishu_msg
-from app.infrastructure.db.module_webhooks import resolve_webhook
+from app.infrastructure.db.alert_channels import resolve_alert_webhook
 
 from app.core.settings import FEISHU_WEBHOOK
 from app.domain.lp_alert.evaluator import (
@@ -254,7 +254,7 @@ def run_once():
             text = result["message"]
             sent = True
             if text:
-                sent = send_feishu_msg(resolve_webhook("lp_alert"), text)
+                sent = send_feishu_msg(resolve_alert_webhook("crypto", "lp_alert"), text)
             if not sent:
                 # 发送失败时不能写 target_alerted / floor_alerted，否则要等价格回中枢
                 # 才会重新武装，等于这条告警永久丢失。

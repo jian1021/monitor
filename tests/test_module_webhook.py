@@ -6,8 +6,8 @@
 
 import inspect
 
-from app.application.monitors import rsi_alerts, runners
-from app.infrastructure.db import module_webhooks
+from app.application.monitors import runners
+from app.infrastructure.db import alert_channels, module_webhooks
 
 
 class _FakeResult:
@@ -60,20 +60,25 @@ def test_set_module_webhook_empty_deletes_row(monkeypatch):
     assert sql.strip().upper().startswith("DELETE")
 
 
-def test_etf_runner_uses_module_webhook():
-    """ETF 告警必须走模块专属 Webhook，别再用全局 FEISHU_WEBHOOK。"""
+def test_etf_runner_uses_channel_and_module_fallback():
+    """ETF 告警走 etf 类别通道；类别未配置时回落 etf_rsi 模块专属群。"""
     body = inspect.getsource(runners.run_etf_monitor)
-    assert 'webhook_for("etf_rsi")' in body
+    assert 'resolve_alert_webhook("etf", "etf_rsi")' in body
 
 
-def test_webhook_helper_defaults_to_global(monkeypatch):
-    """未配置专属群时必须回落到全局，不能静默不推送。"""
-    monkeypatch.setattr(rsi_alerts, "get_module_webhook",
-                        lambda key, fallback: fallback)
-    assert rsi_alerts.webhook_for("etf_rsi") == rsi_alerts.FEISHU_WEBHOOK
+def test_channel_defaults_to_existing_module_webhook(monkeypatch):
+    """类别未配置覆盖值时，必须沿用模块专属 Webhook，不能绕过既有 ETF 群。"""
+    monkeypatch.setattr(alert_channels, "get_channel_override", lambda c: None)
+    monkeypatch.setattr(module_webhooks, "get_module_webhook",
+                        lambda name, fb: "https://example.com/etf-group"
+                        if name == "etf_rsi" else fb)
+    assert alert_channels.resolve_alert_webhook("etf", "etf_rsi") == "https://example.com/etf-group"
 
 
-def test_webhook_helper_prefers_module_value(monkeypatch):
-    monkeypatch.setattr(rsi_alerts, "get_module_webhook",
-                        lambda key, fallback: "https://example.com/dedicated")
-    assert rsi_alerts.webhook_for("etf_rsi") == "https://example.com/dedicated"
+def test_channel_override_beats_module_webhook(monkeypatch):
+    """界面配置了类别通道后，优先于模块专属群。"""
+    monkeypatch.setattr(alert_channels, "get_channel_override",
+                        lambda c: "https://example.com/dedicated")
+    monkeypatch.setattr(module_webhooks, "get_module_webhook",
+                        lambda name, fb: "https://example.com/etf-group")
+    assert alert_channels.resolve_alert_webhook("etf", "etf_rsi") == "https://example.com/dedicated"
