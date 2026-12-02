@@ -225,7 +225,7 @@ if df.empty:
 n_on = int(df["enabled"].sum())
 n_hit = int((df["enabled"] & df["alerted"]).sum())
 bar_l, bar_r = st.columns([4, 1], vertical_alignment="bottom")
-bar_l.subheader(f"监控列表　{n_on}/{len(df)} 启用 · {n_hit} 已触发")
+bar_l.subheader(f"价格监控　{n_on}/{len(df)} 运行中 · {n_hit} 已触发")
 refresh = bar_r.button("🔄 刷新现价", width="stretch",
                        help="立即查询所有启用规则的现价，并更新「最近取价」时间；不影响每日定时检查")
 
@@ -272,6 +272,23 @@ view = pd.DataFrame({
     "最近定时检查": df["last_checked_at"].apply(lambda v: to_local_display(v, fallback="—")),
     "删除": False,
 })
+
+filter_cols = st.columns([1, 3], vertical_alignment="bottom")
+type_filter = filter_cols[0].selectbox("类别", ["全部", *TYPE_LABELS.values()], key="price_type_filter")
+search = filter_cols[1].text_input("搜索", placeholder="名称、代码或地址片段",
+                                   key="price_rule_search", label_visibility="collapsed")
+
+if type_filter != "全部":
+    view = view[view["类型"] == type_filter]
+if search.strip():
+    needle = search.strip().casefold()
+    matches = (view["名称"].fillna("").astype(str).str.casefold().str.contains(needle, regex=False)
+               | view["代码/地址"].fillna("").astype(str).str.casefold().str.contains(needle, regex=False))
+    view = view[matches]
+st.caption(f"显示 {len(view)} / {len(df)} 条 · 修改后点列表下方保存")
+if view.empty:
+    st.info("没有符合条件的规则。试试调整类别或搜索关键词。")
+    st.stop()
 
 edited = st.data_editor(
     view,
