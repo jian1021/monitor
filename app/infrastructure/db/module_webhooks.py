@@ -89,7 +89,7 @@ def set_module_webhook(module_name: str, webhook: str | None) -> bool:
 
 # ================= 报警通道覆盖值（按资产类别） =================
 # 与上面的「模块专属」用同一张表，但语义不同：模块专属只要没配就回落全局，
-# 而通道必须能区分「未配置（走内置默认，如可转债专用群）」与「显式清空
+# 而通道必须能区分「未配置（走环境默认，如可转债专用群）」与「显式清空
 # （强制使用全局）」。因此这里保留空值行，不做回落、不删除行。
 
 def get_webhook_override(module_name: str) -> str | None:
@@ -114,7 +114,7 @@ def get_webhook_override(module_name: str) -> str | None:
 
 
 def set_webhook_override(module_name: str, webhook: str | None) -> bool:
-    """写入覆盖值，空串也保留一行（表示显式使用全局，而不是回到内置默认）。"""
+    """写入覆盖值，空串也保留一行（表示显式使用全局，而不是回到环境默认）。"""
     if not ensure_table():
         return False
     client = get_db_client()

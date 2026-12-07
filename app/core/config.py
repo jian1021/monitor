@@ -48,6 +48,17 @@ LIBSQL_TOKEN = _setting("LIBSQL_TOKEN")
 # ========== 飞书告警推送 ==========
 FEISHU_WEBHOOK = _setting("FEISHU_WEBHOOK")
 
+
+def feishu_channel_webhook(category: str) -> str:
+    """按资产类别读取部署环境里的默认飞书 Webhook（.env / st.secrets）。
+
+    飞书 Webhook 是群发凭据，禁止写进源码或提交到公开仓库；只从环境变量或
+    Streamlit secrets 读取。未配置时返回空串，由调用方回落到模块专属 / 全局。
+    配置项形如 FEISHU_WEBHOOK_CBOND / FEISHU_WEBHOOK_USSTOCK。
+    """
+    name = f"FEISHU_WEBHOOK_{(category or '').strip().upper()}"
+    return _setting(name) or ""
+
 # ========== GMGN 只读安全检测 ==========
 GMGN_API_KEY = _setting("GMGN_API_KEY")
 

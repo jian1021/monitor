@@ -10,6 +10,7 @@ from app.core.alert_channels import (
     CHANNELS,
     CHANNEL_DESCRIPTIONS,
     CHANNEL_LABELS,
+    DEFAULT_CHANNEL_ENV_VARS,
 )
 from app.infrastructure.db.alert_channels import (
     channel_webhook_source,
@@ -23,8 +24,12 @@ def render_alert_channel_settings() -> None:
     """渲染各资产类别的 Webhook 配置卡片（类别与顺序取自 core.CHANNELS）。"""
     st.subheader("🔔 飞书报警通道")
     st.caption(
-        "按资产类别把告警发到不同群。优先级：此处填写 > 内置默认 > 各模块原有专属 Webhook > 全局；"
+        "按资产类别把告警发到不同群。优先级：此处填写 > 部署环境默认 > 各模块原有专属 Webhook > 全局；"
         "输入框留空并保存 = 强制使用全局 Webhook。"
+    )
+    st.info(
+        "🔒 Webhook 地址就是群发凭据，拿到即可向群内发消息，请勿写进代码或公开仓库。"
+        "建议直接在此处填写（存数据库，不进仓库）；也可在服务器 .env / st.secrets 配置。"
     )
 
     for category in CHANNELS:
@@ -34,13 +39,17 @@ def render_alert_channel_settings() -> None:
 
             effective = effective_channel_webhook(category)
             source = channel_webhook_source(category)
+            env_name = DEFAULT_CHANNEL_ENV_VARS.get(category)
+            help_text = f"当前来源：{source}。留空并保存则强制使用全局 Webhook。"
+            if env_name:
+                help_text += f" 该类部署环境默认读 {env_name}（.env / st.secrets）。"
             with st.form(f"alert_channel_form_{category}"):
                 new_value = st.text_input(
                     "飞书 Webhook",
                     value=effective,
                     key=f"alert_channel_input_{category}",
                     placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/...",
-                    help=f"当前来源：{source}。留空并保存则强制使用全局 Webhook。",
+                    help=help_text,
                 )
                 save_col, reset_col = st.columns([1, 1])
                 if save_col.form_submit_button("💾 保存", type="primary"):

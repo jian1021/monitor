@@ -3,14 +3,15 @@
 import streamlit as st
 
 from app.core import alert_channels as core_channels
+from app.core import config as core_config
 from app.core.settings import FEISHU_WEBHOOK
 from app.infrastructure.db import alert_channels as db_channels
 from app.interfaces import alert_channel_controls
 from app.interfaces.reload_guard import reload_if_changed
 
 # Cloud 只重跑页面脚本、不重启进程：常量与组件模块可能仍是旧版（类别数会少一类）。
-# 按依赖顺序 core → db → interfaces 逐个按 mtime 重载，保证类别与配置始终最新。
-for _mod in (core_channels, db_channels, alert_channel_controls):
+# 按依赖顺序 config → core → db → interfaces 逐个按 mtime 重载，保证类别与配置始终最新。
+for _mod in (core_config, core_channels, db_channels, alert_channel_controls):
     reload_if_changed(_mod)
 
 st.set_page_config(page_title="报警设置", page_icon="🔔", layout="wide")

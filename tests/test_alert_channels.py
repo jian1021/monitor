@@ -1,14 +1,17 @@
-"""资产类别飞书通道：默认群、覆盖优先级、清空语义与底层读写。
+"""资产类别飞书通道：环境默认、覆盖优先级、清空语义与底层读写。
 
 背景：改造前 Webhook 只按「监控模块」配置（module_webhooks），可转债和
 Meteora 池共用同一个 rsi 群、价格告警三类资产共用一个 price 群。新增的
-alert_channel:* 覆盖值必须能区分「未配置（走内置默认）」与「显式清空
-（强制全局）」，否则用户清空输入框后会意外回到可转债专用群。
+alert_channel:* 覆盖值必须能区分「未配置（走环境默认）」与「显式清空
+（强制全局）」，否则用户清空输入框后会意外回到类别专用群。
+
+安全：真实 Webhook 绝不出现在本文件里，只用 example.com 占位。
 """
 
+from app.core import config
 from app.core.alert_channels import (
     CHANNELS,
-    DEFAULT_CHANNEL_WEBHOOKS,
+    DEFAULT_CHANNEL_ENV_VARS,
     channel_for_asset,
     channel_key,
 )
@@ -43,6 +46,12 @@ def _mock_db(monkeypatch, rows=None):
     return client
 
 
+def _env_default(monkeypatch, values: dict[str, str]):
+    """让类别默认返回可控的占位 URL，不依赖真实环境变量。"""
+    monkeypatch.setattr(alert_channels, "builtin_default_webhook",
+                        lambda category: values.get(category, ""))
+
+
 # ================= 常量与映射 =================
 def test_four_channels_and_asset_mapping():
     assert CHANNELS == ("crypto", "etf", "cbond", "usstock")
@@ -54,32 +63,59 @@ def test_four_channels_and_asset_mapping():
     assert channel_for_asset("UNKNOWN") == "crypto"
 
 
-def test_cbond_default_webhook_is_the_dedicated_group():
-    assert DEFAULT_CHANNEL_WEBHOOKS["cbond"] == (
-        "https://open.feishu.cn/open-apis/bot/v2/hook/95e91995-fcc4-48b6-ba82-c5e52589bc13"
-    )
+def test_channel_defaults_only_reference_env_var_names():
+    """源码里只允许出现配置项名，不能出现任何 URL。"""
+    assert DEFAULT_CHANNEL_ENV_VARS == {
+        "cbond": "FEISHU_WEBHOOK_CBOND",
+        "usstock": "FEISHU_WEBHOOK_USSTOCK",
+    }
+    for value in DEFAULT_CHANNEL_ENV_VARS.values():
+        assert "http" not in value and "hook/" not in value
+
+
+def test_channel_env_defaults_are_read_at_runtime(monkeypatch):
+    monkeypatch.setenv("FEISHU_WEBHOOK_CBOND", "https://example.com/cbond-env")
+    monkeypatch.setenv("FEISHU_WEBHOOK_USSTOCK", "https://example.com/usstock-env")
+    assert config.feishu_channel_webhook("cbond") == "https://example.com/cbond-env"
+    assert config.feishu_channel_webhook("usstock") == "https://example.com/usstock-env"
+    assert config.feishu_channel_webhook("etf") == ""
+    assert config.feishu_channel_webhook("") == ""
+
+
+def test_channel_keys_do_not_collide_with_module_config():
     assert channel_key("cbond") == "alert_channel:cbond"
-    assert channel_key("cbond") != "etf_rsi"         # 不覆盖旧的模块专属配置
-
-
-def test_usstock_default_webhook_is_its_own_dedicated_group():
-    assert DEFAULT_CHANNEL_WEBHOOKS["usstock"] == (
-        "https://open.feishu.cn/open-apis/bot/v2/hook/097d0802-d98e-475e-99be-991962d39acc"
-    )
     assert channel_key("usstock") == "alert_channel:usstock"
-    assert DEFAULT_CHANNEL_WEBHOOKS["usstock"] != DEFAULT_CHANNEL_WEBHOOKS["cbond"]
+    assert channel_key("cbond") != "etf_rsi"
 
 
 # ================= 解析优先级 =================
-def test_unconfigured_cbond_uses_builtin_default(monkeypatch):
+def test_unconfigured_cbond_uses_env_default(monkeypatch):
     monkeypatch.setattr(alert_channels, "get_channel_override", lambda c: None)
-    assert alert_channels.resolve_alert_webhook("cbond", "rsi") == DEFAULT_CHANNEL_WEBHOOKS["cbond"]
+    _env_default(monkeypatch, {"cbond": "https://example.com/cbond-default"})
+    assert alert_channels.resolve_alert_webhook("cbond", "rsi") == "https://example.com/cbond-default"
 
 
-def test_unconfigured_usstock_uses_builtin_default(monkeypatch):
+def test_unconfigured_usstock_uses_env_default(monkeypatch):
     monkeypatch.setattr(alert_channels, "get_channel_override", lambda c: None)
+    _env_default(monkeypatch, {"usstock": "https://example.com/usstock-default"})
     assert (alert_channels.resolve_alert_webhook("usstock", "price")
-            == DEFAULT_CHANNEL_WEBHOOKS["usstock"])
+            == "https://example.com/usstock-default")
+
+
+def test_env_default_beats_module_webhook(monkeypatch):
+    monkeypatch.setattr(alert_channels, "get_channel_override", lambda c: None)
+    _env_default(monkeypatch, {"cbond": "https://example.com/env"})
+    monkeypatch.setattr(module_webhooks, "get_module_webhook",
+                        lambda name, fb: "https://example.com/module")
+    assert alert_channels.resolve_alert_webhook("cbond", "rsi") == "https://example.com/env"
+
+
+def test_no_env_default_keeps_module_behaviour(monkeypatch):
+    monkeypatch.setattr(alert_channels, "get_channel_override", lambda c: None)
+    _env_default(monkeypatch, {})
+    monkeypatch.setattr(module_webhooks, "get_module_webhook",
+                        lambda name, fb: "https://example.com/module")
+    assert alert_channels.resolve_alert_webhook("cbond", "rsi") == "https://example.com/module"
 
 
 def test_unconfigured_crypto_falls_back_to_module_then_global(monkeypatch):
@@ -92,16 +128,18 @@ def test_unconfigured_crypto_falls_back_to_module_then_global(monkeypatch):
     assert alert_channels.resolve_alert_webhook("crypto", "crypto") == alert_channels.FEISHU_WEBHOOK
 
 
-def test_override_beats_builtin_default_and_module(monkeypatch):
+def test_override_beats_env_default_and_module(monkeypatch):
     monkeypatch.setattr(alert_channels, "get_channel_override",
                         lambda c: "https://example.com/custom")
+    _env_default(monkeypatch, {"cbond": "https://example.com/env"})
     assert alert_channels.resolve_alert_webhook("cbond", "rsi") == "https://example.com/custom"
 
 
 def test_explicit_empty_override_forces_global(monkeypatch):
-    """界面清空输入框 = 明确用全局，不能回落到可转债内置默认或模块专属。"""
+    """界面清空输入框 = 明确用全局，不能回落到环境默认或模块专属。"""
     monkeypatch.setattr(alert_channels, "get_channel_override", lambda c: "")
     monkeypatch.setattr(alert_channels, "FEISHU_WEBHOOK", "https://example.com/global")
+    _env_default(monkeypatch, {"cbond": "https://example.com/env"})
     monkeypatch.setattr(module_webhooks, "get_module_webhook",
                         lambda name, fb: "https://example.com/module-hook")
     assert alert_channels.resolve_alert_webhook("cbond", "rsi") == "https://example.com/global"
@@ -152,9 +190,12 @@ def test_reset_channel_webhook_deletes_row(monkeypatch):
 # ================= 界面辅助 =================
 def test_channel_webhook_source_labels(monkeypatch):
     monkeypatch.setattr(alert_channels, "get_channel_override", lambda c: None)
-    assert alert_channels.channel_webhook_source("cbond") == "内置默认（可转债专用群）"
-    assert alert_channels.channel_webhook_source("usstock") == "内置默认（美股专用群）"
+    _env_default(monkeypatch, {"cbond": "https://example.com/env",
+                               "usstock": "https://example.com/env2"})
+    assert alert_channels.channel_webhook_source("cbond") == "部署环境默认（可转债专用群）"
+    assert alert_channels.channel_webhook_source("usstock") == "部署环境默认（美股专用群）"
 
+    _env_default(monkeypatch, {})
     monkeypatch.setattr(module_webhooks, "get_module_webhook", lambda name, fb: "")
     assert alert_channels.channel_webhook_source("crypto") == "全局 FEISHU_WEBHOOK"
 
@@ -172,6 +213,8 @@ def test_channel_webhook_source_labels(monkeypatch):
 
 def test_effective_channel_webhook_uses_representative_module(monkeypatch):
     monkeypatch.setattr(alert_channels, "get_channel_override", lambda c: None)
-    assert alert_channels.effective_channel_webhook("cbond") == DEFAULT_CHANNEL_WEBHOOKS["cbond"]
+    _env_default(monkeypatch, {"cbond": "https://example.com/cbond-env",
+                               "usstock": "https://example.com/usstock-env"})
+    assert alert_channels.effective_channel_webhook("cbond") == "https://example.com/cbond-env"
     assert (alert_channels.effective_channel_webhook("usstock")
-            == DEFAULT_CHANNEL_WEBHOOKS["usstock"])
+            == "https://example.com/usstock-env")

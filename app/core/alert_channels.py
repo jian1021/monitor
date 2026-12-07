@@ -5,7 +5,15 @@ interfaces 三层共用。真正读写覆盖值、解析生效 Webhook 的实现
 app.infrastructure.db.alert_channels。
 
 优先级（resolve_alert_webhook）：
-    界面配置的类别覆盖值 > 内置默认 Webhook > 原模块专属 Webhook > 全局 FEISHU_WEBHOOK
+    界面配置的类别覆盖值 > 部署环境默认 Webhook > 原模块专属 Webhook > 全局 FEISHU_WEBHOOK
+
+安全约定（务必遵守）：
+    飞书自定义机器人的 Webhook URL 本身就是群发凭据，谁拿到都能直接往群里发消息，
+    不需要登录、不需要是群成员。因此真实地址**绝不能写进源码、测试或任何提交到
+    仓库的文件**（本仓库是公开的）。真实地址只允许存在于：
+      1. 界面配置（存数据库 module_webhooks 的 alert_channel:* 覆盖值）；
+      2. 服务器 .env / st.secrets 的 FEISHU_WEBHOOK_<CATEGORY> 配置项。
+    本模块只保存配置项「名字」，不保存值。
 """
 
 # 四个资产类别，顺序即界面展示顺序
@@ -42,17 +50,18 @@ DEFAULT_MODULE_FOR_CHANNEL = {
     "usstock": "price",
 }
 
-# 未配置覆盖值时的内置默认 Webhook：蒋总指定的专用群。
-# 另两类留空 = 完全沿用原有行为（etf_rsi 专属群 / 各模块专属 / 全局）。
-DEFAULT_CHANNEL_WEBHOOKS = {
-    "cbond": "https://open.feishu.cn/open-apis/bot/v2/hook/95e91995-fcc4-48b6-ba82-c5e52589bc13",
-    "usstock": "https://open.feishu.cn/open-apis/bot/v2/hook/097d0802-d98e-475e-99be-991962d39acc",
+# 支持「部署环境默认」的类别及其配置项名。真实 URL 由
+# app.core.config.feishu_channel_webhook() 在运行时从 .env / st.secrets 读取。
+# 想给某个类别配专用群，优先在「报警设置」界面填写（存数据库，不进仓库）。
+DEFAULT_CHANNEL_ENV_VARS = {
+    "cbond": "FEISHU_WEBHOOK_CBOND",
+    "usstock": "FEISHU_WEBHOOK_USSTOCK",
 }
 
-# 界面「来源」文案：内置默认类别各自说清是哪个专用群，别再笼统写「可转债专用群」
+# 界面「来源」文案：说清是部署环境里配置的专用群，而不是硬编码在代码里
 DEFAULT_CHANNEL_SOURCE_LABELS = {
-    "cbond": "内置默认（可转债专用群）",
-    "usstock": "内置默认（美股专用群）",
+    "cbond": "部署环境默认（可转债专用群）",
+    "usstock": "部署环境默认（美股专用群）",
 }
 
 # price_alert.asset_type → 报警通道
